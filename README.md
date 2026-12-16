@@ -1,32 +1,69 @@
-# React + TypeScript + Vite
+# AL Chess Academy
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Aplicativo de aulas de xadrez com área do professor e área do aluno.
 
-Currently, two official plugins are available:
+## Rodar no computador
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Precisa do Node.js 20 ou mais novo.
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```
+npm install
+npm run dev      # usa o banco de verdade (Supabase)
+npm run demo     # usa alunos inventados, sem tocar no banco
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+No modo demo, entre com `Professor` / `demo` ou `Alice Prado` / `demo`.
+
+## Publicar
+
+```
+npm run build
+```
+
+Publique a pasta `dist` como antes. O app usa as mesmas tabelas do Supabase; não é preciso criar nenhuma coluna nova.
+
+## Proteger as senhas (faça antes de divulgar o app)
+
+Na versão original, as senhas dos alunos ficam legíveis para quem souber procurar. O arquivo `supabase/1-seguranca.sql` corrige isso:
+
+1. No Supabase, exporte as tabelas em CSV (Table Editor > Export).
+2. Publique esta versão nova do app. A versão antiga deixa de entrar depois do script.
+3. Abra o arquivo e troque `TROQUE-ESTA-SENHA` pela senha nova do professor.
+4. Cole tudo em SQL Editor e clique em Run.
+5. Saia do app e entre de novo. As senhas dos alunos continuam as mesmas.
+
+Não salve a senha nova dentro do arquivo no GitHub.
+
+Enquanto o script não for aplicado, o app entra do jeito antigo e mostra um aviso ao professor.
+
+## Loja do boneco
+
+Cada ponto de XP ganho em atividade vale uma moeda, e comprar não diminui o XP. A dificuldade dos preços fica em Ajustes > Loja do boneco. Os preços de base estão em `src/avatar/catalog.ts` e os multiplicadores, em `SHOP`, no mesmo arquivo.
+
+## Configuração opcional (`.env.local`)
+
+```
+VITE_SUPABASE_URL=...
+VITE_SUPABASE_KEY=...
+VITE_TEACHER_NAME=...       # só no modo antigo
+VITE_TEACHER_PASSWORD=...   # só no modo antigo
+```
+
+## Onde fica cada coisa
+
+| Pasta | Conteúdo |
+| --- | --- |
+| `src/teacher` | Painel do professor |
+| `src/student` | Área do aluno e estúdio do boneco |
+| `src/activities` | Tipos de atividade |
+| `src/board` | Tabuleiro, editor de posição, laboratório |
+| `src/avatar` | Boneco 3D e catálogo de itens |
+| `src/lib/bot.ts` | Robôs: personalidades, estilos e metas |
+| `src/lib/openings.ts` | Aberturas que o robô sabe jogar |
+| `src/data` | Banco de posições e atividades prontas |
+
+## Licenças de terceiros
+
+- Stockfish.js: GPL v3. Quem distribui o app precisa manter o crédito e o acesso ao código-fonte: https://github.com/nmrugg/stockfish.js
+- Peças: cburnett (Colin M.L. Burnett, GPL/BSD), chessnut (Alexis Luengas, Apache 2.0), fantasy (Maurizio Monge, MIT), rhosgfx (CC0)
+- three.js, chess.js, React e Lucide: licenças MIT, BSD e ISC. Fonte Lexend: OFL
