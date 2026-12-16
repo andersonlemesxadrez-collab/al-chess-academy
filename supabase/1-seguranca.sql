@@ -29,6 +29,9 @@ end $$;
 create schema if not exists extensions;
 create extension if not exists pgcrypto with schema extensions;
 
+-- Uma tarefa pode ter várias tentativas, e todas ficam guardadas.
+drop index if exists public.games_one_per_assignment;
+
 -- ---------- tabelas internas (ninguém lê pela internet) ----------
 create table if not exists public.al_teacher (id int primary key default 1 check (id = 1), name text not null, hash text not null);
 create table if not exists public.al_credentials (student_id text primary key, hash text not null);

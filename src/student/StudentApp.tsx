@@ -14,8 +14,9 @@ import { Bar, Empty, Modal, Seg, cx, fmtDate, plural } from '../ui/kit';
 import { PrefsPanel } from '../ui/Prefs';
 import { Coin, RewardOverlay, Streak } from './bits';
 import { Studio } from './Studio';
-import { BotPlayer, studentLevel } from '../activities/BotMatch';
+import { BotPlayer, freeKey, studentLevel } from '../activities/BotMatch';
 import type { Saved } from '../activities/BotMatch';
+import { toast } from '../ui/toast';
 import { DEFAULT_BOT, PERSONAS, botName, persona } from '../lib/bot';
 import { PRESETS } from '../lib/positions';
 import { BANK, THEMES } from '../data/puzzles';
@@ -37,6 +38,7 @@ export function StudentApp() {
   const [tab, setTab] = useState<Tab>('home');
   const [open, setOpen] = useState<Open>(null);
   const [prefs, setPrefs] = useState(false);
+  const [auto, setAuto] = useState(false);
   useEffect(() => { window.scrollTo(0, 0); }, [tab, open]);
   if (!me) return null;
   const mine = assignments.filter((a) => a.studentId === me.id);
@@ -53,8 +55,8 @@ export function StudentApp() {
   ) : (
     <>
       {tab === 'home' && <HomeTab mine={mine} onStart={start} onTab={setTab} />}
-      {tab === 'train' && <Train />}
-      {tab === 'history' && <HistoryTab mine={mine} onOpen={start} />}
+      {tab === 'train' && <Train auto={auto} onAuto={() => setAuto(false)} />}
+      {tab === 'history' && <HistoryTab mine={mine} onOpen={start} onResume={() => { setAuto(true); setTab('train'); }} />}
       {tab === 'me' && <MeTab mine={mine} />}
       {reward && <RewardOverlay onDone={() => undefined} />}
     </>
@@ -175,7 +177,7 @@ export function TaskCard({ a, c, onClick }: { a: Assignment; c: ContentItem; onC
 /* Treinar                                                              */
 /* ------------------------------------------------------------------ */
 type Mode = null | 'bot' | 'rush' | 'tactics' | 'coords' | 'memory' | 'vision' | 'mistakes' | 'lab';
-function Train() {
+function Train({ auto, onAuto }: { auto: boolean; onAuto: () => void }) {
   const { me, games, settings, practice, clearReward } = useApp();
   const [mode, setMode] = useState<Mode>(null);
   const [bot, setBot] = useState<BotConfig | null>(null);
@@ -184,8 +186,9 @@ function Train() {
   const [theme, setTheme] = useState<string | null>(null);
   const s = me!;
   const mistakes = useMemo<PuzzleItem[]>(() => games.filter((g) => g.studentId === s.id && g.diagnostics?.v === 2).slice(0, 12).flatMap((g) => puzzlesFromGame(g.moves, g.startFen, g.diagnostics, g.playerColor)).slice(0, 12), [games, s.id]);
-  const saved = useMemo(() => { try { return JSON.parse(ls.get('al_free_bot') ?? 'null') as { cfg: BotConfig; saved: Saved } | null; } catch { return null; } }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
-  const exit = () => { clearReward(); setMode(null); setBot(null); setResume(undefined); setTheme(null); };
+  const saved = useMemo(() => { try { return JSON.parse(ls.get(freeKey(s.id)) ?? 'null') as { cfg: BotConfig; saved: Saved } | null; } catch { return null; } }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (auto && saved) { setBot(saved.cfg); setResume(saved.saved); setMode('bot'); } onAuto(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const exit = () => { if (mode === 'bot' && ls.get(freeKey(s.id))) toast('Partida pausada. Continue em Treinar ou no Histórico.'); clearReward(); setMode(null); setBot(null); setResume(undefined); setTheme(null); };
   const st = s.avatar.stats ?? {};
   if (mode === 'bot' && bot) return <BotPlayer content={fake('bot_match', 'Partida livre', {})} free={bot} resume={resume} onExit={exit} />;
   if (mode === 'rush') return <Rush onExit={exit} />;
@@ -280,10 +283,11 @@ function Rush({ onExit }: { onExit: () => void }) {
 /* Histórico                                                            */
 /* ------------------------------------------------------------------ */
 const RES = { win: ['Vitória', 'bg-okbg text-ok'], loss: ['Derrota', 'bg-badbg text-bad'], draw: ['Empate', 'bg-wash text-mute'] } as const;
-function HistoryTab({ mine, onOpen }: { mine: Assignment[]; onOpen: (a: Assignment) => void }) {
+function HistoryTab({ mine, onOpen, onResume }: { mine: Assignment[]; onOpen: (a: Assignment) => void; onResume: () => void }) {
   const { games, contents, me, updateGame } = useApp();
   const [v, setV] = useState<'tasks' | 'games'>('tasks');
   const [g, setG] = useState<string | null>(null);
+  const paused = useMemo(() => { try { return JSON.parse(ls.get(freeKey(me!.id)) ?? 'null') as { cfg: BotConfig; saved: Saved } | null; } catch { return null; } }, [me]);
   const done = mine.filter((a) => a.status === 'completed').sort((a, b) => (b.completedAt ?? '').localeCompare(a.completedAt ?? ''));
   const my = games.filter((x) => x.studentId === me!.id);
   const game = my.find((x) => x.id === g);
@@ -291,6 +295,7 @@ function HistoryTab({ mine, onOpen }: { mine: Assignment[]; onOpen: (a: Assignme
   return (
     <div className="mx-auto max-w-[820px] px-4 py-7 sm:px-5">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-semibold">Histórico</h1><Seg label="Mostrar" value={v} onChange={setV} options={[{ id: 'tasks', label: `Atividades (${done.length})` }, { id: 'games', label: `Partidas (${my.length})` }]} /></div>
+      {paused && <button onClick={onResume} className="mb-4 flex w-full items-center gap-3 rounded-2xl bg-warnbg p-4 text-left"><Play className="size-6 shrink-0 fill-current text-[#a87300]" /><span className="min-w-0 flex-1"><b className="block font-semibold">Partida em andamento contra {botName(paused.cfg)}</b><span className="block text-sm text-mute">Termine ou desista para ela entrar no histórico.</span></span><span className="font-semibold text-court2">Continuar</span></button>}
       {v === 'tasks' ? (done.length ? <ul className="divide-y divide-line">{done.map((a) => { const c = contents.find((x) => x.id === a.contentId); if (!c) return null; const m = typeMeta(c.type); return <li key={a.id}><button onClick={() => onOpen(a)} className="flex w-full items-center gap-3 rounded-lg py-3 text-left hover:bg-wash"><span className="grid size-11 shrink-0 place-items-center rounded-xl" style={{ background: m.bg, color: m.color }}><m.icon className="size-5" /></span><span className="min-w-0 flex-1"><b className="block truncate font-semibold">{c.title}</b><span className="block text-[13px] text-mute">{m.kid}, {fmtDate(a.completedAt)}</span></span>{a.sub.feedback && <MessageSquareQuote className="size-5 shrink-0 text-ok" aria-label="Com resposta do professor" />}<span className="w-10 shrink-0 text-right text-lg font-semibold tabular-nums">{a.score ?? '–'}</span></button></li>; })}</ul> : <Empty icon={<Layers className="size-6" />} title="Nada por aqui ainda" text="As atividades que você terminar aparecem nesta lista." />)
         : my.length ? <ul className="divide-y divide-line">{my.map((x) => <li key={x.id}><button onClick={() => setG(x.id)} className="flex w-full items-center gap-3 rounded-lg py-3 text-left hover:bg-wash"><span className="grid size-11 shrink-0 place-items-center rounded-xl bg-[#e7edfd] text-court2"><Swords className="size-5" /></span><span className="min-w-0 flex-1"><b className="block truncate font-semibold">{x.level || 'Partida'}</b><span className="block truncate text-[13px] text-mute">{fmtDate(x.finishedAt)}, {Math.ceil(x.moves.length / 2)} lances{!x.startFen && openingName(x.moves) ? `, ${openingName(x.moves)}` : ''}</span></span>{x.diagnostics?.accuracy && <span className="hidden text-sm tabular-nums text-mute sm:block">{x.diagnostics.accuracy[x.playerColor]}%</span>}<span className={cx('chip', RES[x.result][1])}>{RES[x.result][0]}</span></button></li>)}</ul> : <Empty icon={<Swords className="size-6" />} title="Nenhuma partida ainda" text="Jogue contra um robô para ver a análise aqui." />}
     </div>

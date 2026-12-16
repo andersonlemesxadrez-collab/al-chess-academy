@@ -26,6 +26,8 @@ type Outcome = 'win' | 'loss' | 'draw';
 const clock = (ms: number) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 export const studentLevel = (s?: { level: string; avatar: { stats?: Record<string, number> } }) => s?.avatar.stats?.botRating ?? ({ Iniciante: 600, 'Intermediário': 1200, 'Avançado': 1700 }[s?.level ?? ''] ?? 800);
 
+/** Partida livre interrompida, guardada neste aparelho para cada aluno. */
+export const freeKey = (id: string) => `al_free_bot:${id}`;
 export function BotPlayer(p: PlayProps & { free?: BotConfig; resume?: Saved }) {
   const { me, saveGame, updateGame, updateStudent, isTeacher, games } = useApp();
   const cfg = useMemo(() => p.free ?? botConfig(p.content.data), [p.free, p.content]);
@@ -110,7 +112,7 @@ export function BotPlayer(p: PlayProps & { free?: BotConfig; resume?: Saved }) {
         updateStudent(me.id, { avatar: { ...me.avatar, stats: { ...me.avatar.stats, botRating: nr } } });
       }
     }
-    if (p.free) ls.del('al_free_bot');
+    if (p.free) me && ls.del(freeKey(me.id));
     const more = cfg.goal !== 'play' && !goal && (cfg.attempts === 0 || n < cfg.attempts);
     if (p.assignment?.status === 'pending') {
       if (more) run.save({ progress: { moves: [], color, undo: 0, hints: 0, tries: n } satisfies Saved }, 50);
@@ -135,7 +137,7 @@ export function BotPlayer(p: PlayProps & { free?: BotConfig; resume?: Saved }) {
     if (cfg.goal === 'mate_in' && byMe && mine >= cfg.goalN) return end('draw', 'goal', `Passaram ${plural(cfg.goalN, 'lance', 'lances')} sem mate.`, mv, false);
     if (cfg.goal === 'survive' && mine >= cfg.goalN && !byMe) return end('draw', 'goal', `Você resistiu por ${cfg.goalN} lances!`, mv, true);
     if (p.assignment) persist(mv);
-    else if (p.free) ls.set('al_free_bot', JSON.stringify({ cfg, saved: { moves: mv, color, undo: S.current.undo, hints: S.current.hints, tries: 0 } }));
+    else if (p.free && me) ls.set(freeKey(me.id), JSON.stringify({ cfg, saved: { moves: mv, color, undo: S.current.undo, hints: S.current.hints, tries: 0 } }));
     if (!byMe) {
       if (replay.inCheck()) react('wave', who.says.check, 1.6);
       else if (m.captured && m.captured !== 'p') react('flex', who.says.capture, 1.8);

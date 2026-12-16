@@ -46,10 +46,43 @@ const toAssignment = (a: any): Assignment => ({
   timeSpentSeconds: a.time_spent_seconds ?? 0, firstTrySuccess: a.first_try_success ?? undefined, sub: toSub(a.student_comments),
 });
 const toGame = (g: any): GameRecord => ({
-  id: g.id, assignmentId: g.assignment_id ?? undefined, studentId: g.student_id, contentId: g.content_id ?? undefined, level: g.level ?? undefined,
+  id: g.id, assignmentId: g.assignment_id ?? undefined, studentId: g.student_id, contentId: g.content_id ?? undefined, level: OLD_BOTS[g.level] ?? g.level ?? undefined,
   playerColor: g.player_color, result: g.result, reason: g.reason ?? undefined, startFen: g.start_fen ?? undefined, moves: Array.isArray(g.moves) ? g.moves : [],
   diagnostics: json(g.diagnostics) ?? undefined, durationSeconds: g.duration_seconds ?? undefined, finishedAt: g.finished_at,
 });
+
+/* Nomes que a versão antiga gravava no campo "level". */
+const OLD_BOTS: Record<string, string> = { beginner: 'Robô Aprendiz (1000)', intermediate: 'Robô Esperto (1600)', advanced: 'Robô avançado (2200)', master: 'Robô mestre (2600)', superhuman: 'Stockfish (3200)' };
+const oldBotId = (level?: string | null) => {
+  const n = Number(level?.match(/\((\d+)\)/)?.[1] ?? 1000);
+  return n < 1300 ? 'beginner' : n < 1900 ? 'intermediate' : n < 2400 ? 'advanced' : n < 3000 ? 'master' : 'superhuman';
+};
+
+/* Partidas que ainda não chegaram ao banco. Ficam no aparelho até o envio dar certo. */
+interface Unsent { row: any; pgn: string }
+const QKEY = 'al_partidas_a_enviar';
+const queue = {
+  get: (): Unsent[] => { try { return JSON.parse(ls.get(QKEY) ?? '[]'); } catch { return []; } },
+  set: (l: Unsent[]) => (l.length ? ls.set(QKEY, JSON.stringify(l.slice(-40))) : ls.del(QKEY)),
+  add: (u: Unsent) => queue.set([...queue.get().filter((x) => x.row.id !== u.row.id), u]),
+  drop: (id: string) => queue.set(queue.get().filter((x) => x.row.id !== id)),
+  patch: (id: string, p: any) => queue.set(queue.get().map((x) => (x.row.id === id ? { ...x, row: { ...x.row, ...p } } : x))),
+};
+const offline = (e: unknown) => /fetch|network|load failed|timeout|timed out/i.test((e as Error)?.message ?? '') || !navigator.onLine;
+async function sendGame(b: Backend, u: Unsent) {
+  try {
+    await b.insert('games', [u.row]);
+  } catch (e) {
+    const m = (e as Error).message;
+    if (/one_per_assignment/i.test(m)) await b.insert('games', [{ ...u.row, assignment_id: null }]); // banco antigo: só uma partida por tarefa
+    else if (/duplicate key/i.test(m)) { /* já tinha chegado */ }
+    // Banco antigo que só aceita os valores da primeira versão.
+    else if (/check constraint|enum/i.test(m)) await b.insert('games', [{ ...u.row, level: oldBotId(u.row.level), reason: ['checkmate', 'resign', 'draw'].includes(u.row.reason) ? u.row.reason : 'draw' }]);
+    else throw e;
+  }
+  await b.insert('game_pgns', [{ game_id: u.row.id, pgn: u.pgn }]).catch((e) => console.warn('pgn', e));
+  queue.drop(u.row.id);
+}
 
 export interface FinishInput { score: number; firstTry: boolean; attempts: number; seconds: number; sub?: Partial<Submission> }
 export interface Reward { xp: number; coins: number; rankUp?: string; score: number }
@@ -126,6 +159,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [reward, setReward] = useState<Reward | null>(null);
   const pending = useRef(0);
   const finishing = useRef(new Set<string>());
+  const sending = useRef(false);
   const S = useRef({ students, docs, assignments, games });
   S.current = { students, docs, assignments, games };
 
@@ -138,9 +172,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
           await fn(be.current!);
           break;
         } catch (e) {
-          if (i >= 3) {
+          // Sem internet vale insistir; quando o banco recusa, repetir não adianta.
+          if (i >= 3 || !offline(e)) {
             console.error(label, e);
-            toast(`Não foi possível salvar: ${label}. Confira a internet e tente de novo.`, 'error');
+            toast(offline(e) ? `Não foi possível salvar: ${label}. Confira a internet e tente de novo.` : `O banco recusou salvar: ${label}. Motivo: ${(e as Error).message}`, 'error');
             break;
           }
           await new Promise((r) => setTimeout(r, 1500 * (i + 1)));
@@ -164,7 +199,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setStudents(st.map(toStudent).sort((a, b2) => a.name.localeCompare(b2.name, 'pt-BR')));
     setDocs(co.map(toContent));
     setAssignments(as.map(toAssignment));
-    setGames(ga.map(toGame).sort((a, b2) => b2.finishedAt.localeCompare(a.finishedAt)));
+    const wait = s.role === 'student' ? queue.get().filter((u) => u.row.student_id === s.studentId) : [];
+    const here = new Set(ga.map((g: any) => g.id));
+    wait.filter((u) => here.has(u.row.id)).forEach((u) => queue.drop(u.row.id));
+    const late = wait.filter((u) => !here.has(u.row.id));
+    setGames([...ga, ...late.map((u) => u.row)].map(toGame).sort((a, b2) => b2.finishedAt.localeCompare(a.finishedAt)));
+    if (late.length && !sending.current) {
+      sending.current = true;
+      (async () => { for (const u of late) await sendGame(b, u).catch((e) => console.warn('partida pendente', e)); sending.current = false; })();
+    }
     setLoading(false);
   }, []);
 
@@ -408,16 +451,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const { pgn, ...r } = g;
     const rec: GameRecord = { ...r, id, finishedAt };
     setGames((p) => [rec, ...p]);
-    write('partida', async (b) => {
-      await b.insert('games', [{ id, assignment_id: g.assignmentId ?? null, student_id: g.studentId, content_id: g.contentId ?? null, level: g.level ?? null, player_color: g.playerColor, result: g.result, reason: g.reason ?? null, start_fen: g.startFen ?? null, moves: g.moves, duration_seconds: Math.round(g.durationSeconds ?? 0), finished_at: finishedAt }]);
-      await b.insert('game_pgns', [{ game_id: id, pgn }]).catch((e) => console.warn('pgn', e));
-    });
+    const row = { id, assignment_id: g.assignmentId ?? null, student_id: g.studentId, content_id: g.contentId ?? null, level: g.level ?? null, player_color: g.playerColor, result: g.result, reason: g.reason ?? null, start_fen: g.startFen ?? null, moves: g.moves, duration_seconds: Math.round(g.durationSeconds ?? 0), finished_at: finishedAt };
+    queue.add({ row, pgn });
+    write('partida', (b) => sendGame(b, { row, pgn }));
     return id;
   }, [ghost, write]);
 
   const updateGame = useCallback((id: string, p: { diagnostics: any }) => {
     setGames((l) => l.map((g) => (g.id === id ? { ...g, ...p } : g)));
-    if (!ghost) write('análise da partida', async (b) => {
+    if (ghost) return;
+    if (queue.get().some((u) => u.row.id === id)) queue.patch(id, p);
+    write('análise da partida', async (b) => {
       // A gravação da partida pode ainda estar a caminho.
       await new Promise((r) => setTimeout(r, 400));
       await b.update('games', id, p);
